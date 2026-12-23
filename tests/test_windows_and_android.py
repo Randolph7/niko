@@ -250,7 +250,7 @@ def test_web_console_and_session_android_phone_e2e(tmp_path, monkeypatch):
     with TestClient(app) as client:
         # 1. Verify `/console` & `/phone` HTML UI and `/v1/device` target switching
         assert client.get("/console").status_code == 200
-        assert "MiniSkydive Console" in client.get("/phone").text
+        assert "niko Console" in client.get("/phone").text
 
         r_set = client.post("/v1/device", json={"device_target": "phone", "adb_serial": "emu-phone"})
         assert r_set.status_code == 200

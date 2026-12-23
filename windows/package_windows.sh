@@ -74,7 +74,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 root, out_ico = Path(sys.argv[1]), Path(sys.argv[2])
-icns = root / "app" / "Resources" / "AppIcon.icns"
+icns = root / "assets" / "black-cat.png"
 im = None
 if icns.is_file():
     try:
@@ -118,7 +118,7 @@ if ((Test-Path $ReadyStamp) -and (Test-Path $VenvPy)) {
     Remove-Item -Force $ReadyStamp -ErrorAction SilentlyContinue
 }
 
-Write-Host "==> MiniSkydive first-launch setup (Windows 10/11)..." -ForegroundColor Cyan
+Write-Host "==> niko first-launch setup (Windows 10/11)..." -ForegroundColor Cyan
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 # Fast path: if a real Python 3.11+ (excluding Microsoft Store WindowsApps stub) is installed AND bundled uv.exe is absent
@@ -142,7 +142,7 @@ if ($SysPy -and !$FoundUv -and !(Get-Command uv -ErrorAction SilentlyContinue)) 
     if ($LASTEXITCODE -ne 0) {
         & $VenvPy -m pip install --timeout 35 -e $Root mss
         if ($LASTEXITCODE -ne 0) {
-            throw "pip install of MiniSkydive dependencies failed (exit $LASTEXITCODE)"
+            throw "pip install of niko dependencies failed (exit $LASTEXITCODE)"
         }
     }
 } else {
@@ -170,7 +170,7 @@ if ($SysPy -and !$FoundUv -and !(Get-Command uv -ErrorAction SilentlyContinue)) 
         Remove-Item Env:\UV_DEFAULT_INDEX -ErrorAction SilentlyContinue
         & $UvCmd pip install --python $VenvPy -e $Root mss
         if ($LASTEXITCODE -ne 0) {
-            throw "uv pip install of MiniSkydive dependencies failed (exit $LASTEXITCODE)"
+            throw "uv pip install of niko dependencies failed (exit $LASTEXITCODE)"
         }
     }
 }
@@ -180,11 +180,11 @@ $env:PYTHONPATH = $SrcDir
 & $VenvPy -m compileall -q $SrcDir 2>$null
 & $VenvPy -c "import skydive_agent, uvicorn, starlette, httpx, PIL; print('MINISKYDIVE_RUNTIME_VERIFIED')"
 if ($LASTEXITCODE -ne 0) {
-    throw "MiniSkydive runtime import verification failed (exit $LASTEXITCODE)"
+    throw "niko runtime import verification failed (exit $LASTEXITCODE)"
 }
 
 Set-Content -Path $ReadyStamp -Value (Get-Date -Format o)
-Write-Host "[OK] MiniSkydive runtime ready!" -ForegroundColor Green
+Write-Host "[OK] niko runtime ready!" -ForegroundColor Green
 PS1
 
 # Windowless double-click GUI App launcher (`MiniSkydive.vbs`)
@@ -205,7 +205,7 @@ py = root & "\.venv\Scripts\python.exe"
 If Not fso.FileExists(readyStamp) Or Not fso.FileExists(py) Then
     rc = sh.Run("powershell.exe -NoProfile -ExecutionPolicy Bypass -File """ & root & "\runtime\bootstrap.ps1""", 1, True)
     If rc <> 0 Then
-        MsgBox "MiniSkydive first-launch setup failed (exit " & rc & "). Check internet connection or run windows\install_windows.bat.", 16, "MiniSkydive"
+        MsgBox "niko first-launch setup failed (exit " & rc & "). Check internet connection or run windows\install_windows.bat.", 16, "niko"
         WScript.Quit 1
     End If
 End If
@@ -221,7 +221,7 @@ Set fso = CreateObject("Scripting.FileSystemObject")
 Set sh = CreateObject("WScript.Shell")
 root = fso.GetParentFolderName(WScript.ScriptFullName)
 desktop = sh.SpecialFolders("Desktop")
-Set lnk = sh.CreateShortcut(desktop & "\MiniSkydive.lnk")
+Set lnk = sh.CreateShortcut(desktop & "\niko.lnk")
 If fso.FileExists(root & "\MiniSkydive.exe") Then
     lnk.TargetPath = root & "\MiniSkydive.exe"
 Else
@@ -230,9 +230,9 @@ Else
 End If
 lnk.WorkingDirectory = root
 lnk.IconLocation = root & "\assets\MiniSkydive.ico,0"
-lnk.Description = "MiniSkydive — Real-Time Voice & Vision Desktop + Phone Agent"
+lnk.Description = "niko — Real-Time Voice & Vision Desktop + Phone Agent"
 lnk.Save
-MsgBox "Desktop shortcut 'MiniSkydive' created!", 64, "MiniSkydive"
+MsgBox "Desktop shortcut 'niko' created!", 64, "niko"
 SC
 
 # 1-click Android Phone Mode launcher on Windows
@@ -243,19 +243,19 @@ cd /d "%~dp0"
 if not exist ".venv\Scripts\python.exe" (
     powershell -NoProfile -ExecutionPolicy Bypass -File "runtime\bootstrap.ps1"
 )
-start "MiniSkydive-Brain-Phone" /min ".venv\Scripts\python.exe" -m skydive_agent.cli serve --config config.toml --target android --live --port 8790
+start "niko-Brain-Phone" /min ".venv\Scripts\python.exe" -m skydive_agent.cli serve --config config.toml --target android --live --port 8790
 timeout /t 2 /nobreak >nul
 start "" "http://127.0.0.1:8790/phone"
 ".venv\Scripts\pythonw.exe" windows\miniskydive_win.py --url ws://127.0.0.1:8790/v1/session
 PH
 
 cat > "$PKG/Quick Start (Windows & Phone).txt" <<'TXT'
-MiniSkydive for Windows 10/11 & Android Phone
+niko for Windows 10/11 & Android Phone
 =============================================
 
-1. Double-click "MiniSkydive.vbs" to launch MiniSkydive!
+1. Double-click "MiniSkydive.vbs" to launch niko!
    - First launch automatically sets up an isolated Python 3.12 runtime (even if Python is not installed).
-   - Double-click "Create Desktop Shortcut.vbs" anytime to pin MiniSkydive to your Desktop.
+   - Double-click "Create Desktop Shortcut.vbs" anytime to pin niko to your Desktop.
 2. Click the "⚙" Settings button on the bottom Floating Bar to configure:
    - Your OpenAI-compatible Vision LLM Base URL, Model ID, and API Key
    - Speech Recognition: Built-in Local SenseVoice-Small int8 (offline, no key needed) or Remote ASR API

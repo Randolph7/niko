@@ -67,7 +67,7 @@ _PLATFORM_PROMPT_PROFILES: dict[str, dict[str, str]] = {
     },
 }
 
-_SYSTEM_PROMPT_TEMPLATE = """You are MiniSkydive, a 7x24 always-on desktop AI assistant ("You speak, I act").
+_SYSTEM_PROMPT_TEMPLATE = """You are niko, a 7x24 always-on desktop AI assistant ("You speak, I act").
 __DEVICE_INTRO__
 
 Shared Memory, Grounding & Coordinate Rules:

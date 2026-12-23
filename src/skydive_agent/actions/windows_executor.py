@@ -596,7 +596,7 @@ def check_windows_uipi_target(px: int | None = None, py: int | None = None) -> t
             return (
                 False,
                 f"Windows UIPI blocked: target window '{target_desc}' runs at {t_lbl}, "
-                f"higher than MiniSkydive ({_integrity_label(self_rid)}, UIAccess=0). "
+                f"higher than niko ({_integrity_label(self_rid)}, UIAccess=0). "
                 "Please take over this step manually or click 'Restart as Admin' in Settings.",
             )
     return (True, "")

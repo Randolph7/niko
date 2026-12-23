@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "skydive-agent"
+name = "niko"
 version = "0.2.0"
-description = "Skydive-Agent: 7x24 real-time voice & vision computer-use desktop agent with cross-app long-horizon memory"
+description = "niko — a voice and vision desktop assistant with a compact Windows glass control bar"
 readme = "README.md"
 license = {file = "LICENSE"}
 requires-python = ">=3.11"
@@ -29,6 +29,7 @@ dependencies = [
 dev = ["pytest>=8.0"]
 
 [project.scripts]
+niko = "skydive_agent.cli:main"
 skydive-agent = "skydive_agent.cli:main"
 skydive-agent-mcp = "skydive_agent.mcp_server:main"
 

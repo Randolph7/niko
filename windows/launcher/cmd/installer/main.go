@@ -22,11 +22,11 @@ func createShortcuts(installDir string) {
 $sh = New-Object -ComObject WScript.Shell
 foreach ($dir in @($sh.SpecialFolders('Desktop'), $sh.SpecialFolders('Programs'))) {
   if ($dir) {
-    $lnk = $sh.CreateShortcut((Join-Path $dir 'MiniSkydive.lnk'))
+    $lnk = $sh.CreateShortcut((Join-Path $dir 'niko.lnk'))
     $lnk.TargetPath = %s
     $lnk.WorkingDirectory = %s
     $lnk.IconLocation = %s
-    $lnk.Description = 'MiniSkydive — Real-Time Voice & Vision Desktop + Phone Agent'
+    $lnk.Description = 'niko — Real-Time Voice & Vision Desktop + Phone Agent'
     $lnk.Save()
   }
 }
@@ -45,15 +45,15 @@ func main() {
 		var err error
 		installDir, err = launcher.ResolveInstallDir()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "[MiniSkydive] Cannot resolve install dir: %v\n", err)
+			fmt.Fprintf(os.Stderr, "[niko] Cannot resolve install dir: %v\n", err)
 			os.Exit(1)
 		}
 	}
 
-	fmt.Printf("==> Installing MiniSkydive into %s ...\n", installDir)
+	fmt.Printf("==> Installing niko into %s ...\n", installDir)
 	count, err := launcher.ExtractZipSafely(embeddedPayload, installDir, "MiniSkydive-Windows/")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "[MiniSkydive] Extraction failed: %v\n", err)
+		fmt.Fprintf(os.Stderr, "[niko] Extraction failed: %v\n", err)
 		os.Exit(1)
 	}
 	fmt.Printf("[OK] Extracted %d files.\n", count)
@@ -71,11 +71,11 @@ func main() {
 	if *phone {
 		args = append(args, "--phone")
 	}
-	fmt.Println("==> Launching MiniSkydive...")
+	fmt.Println("==> Launching niko...")
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = installDir
 	if err := cmd.Start(); err != nil {
-		fmt.Fprintf(os.Stderr, "[MiniSkydive] Failed to launch %s: %v\n", exe, err)
+		fmt.Fprintf(os.Stderr, "[niko] Failed to launch %s: %v\n", exe, err)
 		os.Exit(1)
 	}
 }

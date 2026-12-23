@@ -1,4 +1,4 @@
-"""MiniSkydive Native Windows 10/11 Floating Companion & Click-Through Ink Overlay.
+"""niko Native Windows 10/11 Floating Companion & Click-Through Ink Overlay.
 
 Zero Electron / zero heavy Qt dependency — runs directly on standard Python (`tkinter` + Win32 `ctypes` + `websockets` + `sounddevice`):
   - Full-screen click-through topmost overlay (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST`)
@@ -334,21 +334,30 @@ class MiniSkydiveWindowsClient:
         self.stop_flag = threading.Event()
 
         self.live_on = True
+        self.mic_enabled = True
+        self._mic_epoch = 0
         self.task_active = False
         self.status_label = "Connecting"
         self.executor = WindowsExecutor(coord_space="pixel")
 
         _, _, self.screen_w, self.screen_h = get_windows_primary_bounds()
         self.root = self.tk.Tk()
-        self.root.title("MiniSkydive")
+        self.root.title("niko")
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
         self.root.configure(bg="#111622")
         self.dpi_scale = _detect_dpi_scale(self.root)
 
         self._drag_origin = (0, 0)
-        self._build_floating_bar()
-        self._layout_floating_bar()
+        self.surface = None
+        self.reply = None
+        if sys.platform == "win32" and hasattr(self.root, "tk") and hasattr(self.tk, "Text"):
+            from skydive_agent.windows_ui import FloatingBar, Reply
+            self.surface = FloatingBar(self)
+            self.reply = Reply(self)
+        else:
+            self._build_floating_bar()
+            self._layout_floating_bar()
         self._build_overlay_window()
 
         self._ink_items: list[tuple[list[int], float]] = []
@@ -424,7 +433,7 @@ class MiniSkydiveWindowsClient:
         self.mic_btn = tk.Button(
             bar,
             text="🎙 Mic ON",
-            command=self._toggle_mic,
+            command=self._toggle_live,
             bg="#1D4ED8",
             fg="#FFFFFF",
             activebackground="#2563EB",
@@ -499,6 +508,12 @@ class MiniSkydiveWindowsClient:
     def _on_drag_move(self, event: Any) -> None:
         nx = event.x_root - self._drag_origin[0]
         ny = event.y_root - self._drag_origin[1]
+        if self.surface:
+            from skydive_agent.windows_ui import work_area
+            l, t, r, b = work_area(self.root)
+            nx = max(l, min(nx, r-self.root.winfo_width()))
+            ny = max(t, min(ny, b-self.root.winfo_height()))
+            self.surface.anchor = None
         self.root.geometry(f"+{nx}+{ny}")
 
     def _post_net(self, kind: str, payload: Any) -> bool:
@@ -536,7 +551,6 @@ class MiniSkydiveWindowsClient:
 
     def _apply_status_badge(self, lbl: str) -> None:
         self.status_label = lbl
-        self.state_lbl.configure(text=lbl.upper()[:12])
         low = lbl.lower()
         is_work = low in ("working", "action", "thinking", "planning", "search", "tool")
         if is_work:
@@ -547,6 +561,10 @@ class MiniSkydiveWindowsClient:
             dot_col = "#94A3B8"
         else:
             dot_col = "#34D399"
+        if self.surface:
+            self.surface.status(self, low, dot_col, is_work)
+            return
+        self.state_lbl.configure(text=lbl.upper()[:12])
         self.dot_lbl.configure(fg=dot_col)
         if is_work and not self.task_active:
             self.task_active = True
@@ -557,15 +575,30 @@ class MiniSkydiveWindowsClient:
 
     def _apply_live_state(self, on: bool, *, status_hint: str | None = None) -> None:
         self.live_on = bool(on)
-        self.mic_btn.configure(
-            text="🎙 Mic ON" if self.live_on else "🔇 Mic OFF",
-            bg="#1D4ED8" if self.live_on else "#334155",
-        )
+        if self.surface:
+            self.surface.dirty = True
+        else:
+            self.mic_btn.configure(
+                text="🎙 Mic ON" if self.live_on else "🔇 Mic OFF",
+                bg="#1D4ED8" if self.live_on else "#334155",
+            )
         if status_hint and not self.task_active:
             self._apply_status_badge(status_hint)
         self._wake_live_event()
 
+    @property
+    def recording(self) -> bool:
+        return self.live_on and self.mic_enabled
+
     def _toggle_mic(self) -> None:
+        # A local privacy control. Never send live.stop or interrupt a task.
+        self.mic_enabled = not self.mic_enabled
+        self._mic_epoch += 1
+        self._wake_live_event()
+        if self.surface:
+            self.surface.draw()
+
+    def _toggle_live(self) -> None:
         new_on = not self.live_on
         self._apply_live_state(new_on, status_hint="Listening" if new_on else "Paused")
         self._post_net("json", {"type": "live.start" if new_on else "live.stop", "data": {}})
@@ -620,10 +653,14 @@ class MiniSkydiveWindowsClient:
             err_msg = f"Saved locally, but local runtime is offline ({http_base}): {exc}"
             print(f"[WIN-SETTINGS] {err_msg}", flush=True)
             self.ui_queue.put(("status", "Offline"))
-            self.ui_queue.put(("say", f"Saved locally — local runtime is offline ({http_base}). Please relaunch MiniSkydive."))
+            self.ui_queue.put(("say", f"Saved locally — local runtime is offline ({http_base}). Please relaunch niko."))
             return False, err_msg
 
     def _open_settings_dialog(self) -> None:
+        previous = getattr(self, "_preferences", None)
+        if previous and previous.winfo_exists():
+            previous.lift()
+            return
         tk = self.tk
         http_base = self._http_base()
         cfg_data: dict[str, Any] = {}
@@ -647,13 +684,30 @@ class MiniSkydiveWindowsClient:
 
         sp = self._sp
         win = tk.Toplevel(self.root)
-        win.title("MiniSkydive Settings")
+        win.title("niko Settings")
         win.configure(bg="#111622")
         win.attributes("-topmost", True)
         if callable(getattr(win, "resizable", None)):
             win.resizable(True, True)
 
+        prefs = None
+        if self.surface:
+            from skydive_agent.windows_ui import Preferences
+            self._preferences = win
+            prefs = Preferences(self, win)
+
+        field_labels = {
+            "Vision LLM Base URL / Realtime WS URL": ('Model', 'Server URL (HTTP or WebSocket)'),
+            "Vision / Realtime Model ID": ('Model', 'Model ID'),
+            "Vision LLM API Key (leave blank to keep existing)": ('Model', 'API key (leave blank to keep the current key)'),
+            "Remote ASR API Key (optional)": ('Speech', 'Remote speech recognition API key (optional)'),
+            "Capture max edge (640-3840)": ('Controls', 'Longest screenshot edge (640–3840 px)'),
+            "Capture JPEG quality (30-95)": ('Controls', 'JPEG quality (30–95)'),
+        }
+
         def add_field(label_txt: str, initial: str, *, secret: bool = False) -> Any:
+            if prefs:
+                return prefs.field(*field_labels[label_txt], initial, secret)
             tk.Label(win, text=label_txt, fg="#94A3B8", bg="#111622", font=("Segoe UI", 9, "bold"), anchor="w").pack(fill="x", padx=sp(18), pady=(sp(10), sp(2)))
             ent = tk.Entry(win, bg="#1B2335", fg="#F8FAFC", insertbackground="#38BDF8", relief="flat", font=("Segoe UI", 10), show="•" if secret else "")
             ent.pack(fill="x", padx=sp(18), ipady=sp(4))
@@ -664,9 +718,12 @@ class MiniSkydiveWindowsClient:
         llm_sec = cfg_data.get("llm") or {}
         asr_sec = cfg_data.get("asr") or {}
         dialect_var = tk.StringVar(value=str(llm_sec.get("dialect") or "deepseek"))
-        tk.Label(win, text="Protocol / API Mode", fg="#94A3B8", bg="#111622", font=("Segoe UI", 9, "bold"), anchor="w").pack(fill="x", padx=sp(18), pady=(sp(10), sp(2)))
-        dial_row = tk.Frame(win, bg="#111622")
-        dial_row.pack(fill="x", padx=sp(18))
+        if prefs:
+            prefs.label("Model", "API protocol")
+        else:
+            tk.Label(win, text="Protocol / API Mode", fg="#94A3B8", bg="#111622", font=("Segoe UI", 9, "bold"), anchor="w").pack(fill="x", padx=sp(18), pady=(sp(10), sp(2)))
+            dial_row = tk.Frame(win, bg="#111622")
+            dial_row.pack(fill="x", padx=sp(18))
 
         _known_default_urls = {
             "",
@@ -704,33 +761,50 @@ class MiniSkydiveWindowsClient:
                     url_e.delete(0, "end")
                     url_e.insert(0, "http://127.0.0.1:8000/v1")
 
-        tk.Radiobutton(dial_row, text="HTTP VLM", variable=dialect_var, value="deepseek", command=_on_dialect_selected, bg="#111622", fg="#F8FAFC", selectcolor="#1E293B").pack(side="left")
-        tk.Radiobutton(dial_row, text="OpenAI Realtime", variable=dialect_var, value="openai_realtime", command=_on_dialect_selected, bg="#111622", fg="#F8FAFC", selectcolor="#1E293B").pack(side="left", padx=sp(10))
-        tk.Radiobutton(dial_row, text="Gemini Live", variable=dialect_var, value="gemini_live", command=_on_dialect_selected, bg="#111622", fg="#F8FAFC", selectcolor="#1E293B").pack(side="left")
+        if prefs:
+            prefs.segment(prefs.pages["Model"], dialect_var, [
+                ("deepseek", "HTTP VLM"), ("openai_realtime", "OpenAI Realtime"),
+                ("gemini_live", "Gemini Live")], _on_dialect_selected)
+        else:
+            tk.Radiobutton(dial_row, text="HTTP VLM", variable=dialect_var, value="deepseek", command=_on_dialect_selected, bg="#111622", fg="#F8FAFC", selectcolor="#1E293B").pack(side="left")
+            tk.Radiobutton(dial_row, text="OpenAI Realtime", variable=dialect_var, value="openai_realtime", command=_on_dialect_selected, bg="#111622", fg="#F8FAFC", selectcolor="#1E293B").pack(side="left", padx=sp(10))
+            tk.Radiobutton(dial_row, text="Gemini Live", variable=dialect_var, value="gemini_live", command=_on_dialect_selected, bg="#111622", fg="#F8FAFC", selectcolor="#1E293B").pack(side="left")
 
         url_e = add_field("Vision LLM Base URL / Realtime WS URL", str(llm_sec.get("base_url") or cfg_data.get("url") or "http://127.0.0.1:8000/v1"))
         mod_e = add_field("Vision / Realtime Model ID", str(llm_sec.get("model") or cfg_data.get("model") or ""))
         key_e = add_field("Vision LLM API Key (leave blank to keep existing)", "", secret=True)
         asr_mode_var = tk.StringVar(value=str(asr_sec.get("mode") or "local"))
-        tk.Label(win, text="Speech Recognition (ASR)", fg="#94A3B8", bg="#111622", font=("Segoe UI", 9, "bold"), anchor="w").pack(fill="x", padx=18, pady=(10, 2))
-        asr_row = tk.Frame(win, bg="#111622")
-        asr_row.pack(fill="x", padx=18)
-        tk.Radiobutton(asr_row, text="Local", variable=asr_mode_var, value="local", bg="#111622", fg="#F8FAFC", selectcolor="#1E293B").pack(side="left")
-        tk.Radiobutton(asr_row, text="Remote ASR API", variable=asr_mode_var, value="http", bg="#111622", fg="#F8FAFC", selectcolor="#1E293B").pack(side="left", padx=12)
+        if prefs:
+            prefs.label("Speech", "Speech recognition")
+            prefs.segment(prefs.pages["Speech"], asr_mode_var, [("local", "On device"), ("http", "Remote API")])
+        else:
+            tk.Label(win, text="Speech Recognition (ASR)", fg="#94A3B8", bg="#111622", font=("Segoe UI", 9, "bold"), anchor="w").pack(fill="x", padx=18, pady=(10, 2))
+            asr_row = tk.Frame(win, bg="#111622")
+            asr_row.pack(fill="x", padx=18)
+            tk.Radiobutton(asr_row, text="Local", variable=asr_mode_var, value="local", bg="#111622", fg="#F8FAFC", selectcolor="#1E293B").pack(side="left")
+            tk.Radiobutton(asr_row, text="Remote ASR API", variable=asr_mode_var, value="http", bg="#111622", fg="#F8FAFC", selectcolor="#1E293B").pack(side="left", padx=12)
         asr_key_e = add_field("Remote ASR API Key (optional)", "", secret=True)
 
         tgt_var = tk.StringVar(value="android" if dev_data.get("configured_target") == "android" else "windows")
-        tk.Label(win, text="Control Target", fg="#94A3B8", bg="#111622", font=("Segoe UI", 9, "bold"), anchor="w").pack(fill="x", padx=18, pady=(10, 2))
-        tgt_row = tk.Frame(win, bg="#111622")
-        tgt_row.pack(fill="x", padx=18)
-        tk.Radiobutton(tgt_row, text="🪟 Windows Desktop", variable=tgt_var, value="windows", bg="#111622", fg="#F8FAFC", selectcolor="#1E293B").pack(side="left")
-        tk.Radiobutton(tgt_row, text="📱 Android Phone (ADB)", variable=tgt_var, value="android", bg="#111622", fg="#F8FAFC", selectcolor="#1E293B").pack(side="left", padx=12)
+        if prefs:
+            prefs.label("Controls", "Target device")
+            prefs.segment(prefs.pages["Controls"], tgt_var, [("windows", "Windows desktop"), ("android", "Android · ADB")])
+        else:
+            tk.Label(win, text="Control Target", fg="#94A3B8", bg="#111622", font=("Segoe UI", 9, "bold"), anchor="w").pack(fill="x", padx=18, pady=(10, 2))
+            tgt_row = tk.Frame(win, bg="#111622")
+            tgt_row.pack(fill="x", padx=18)
+            tk.Radiobutton(tgt_row, text="🪟 Windows Desktop", variable=tgt_var, value="windows", bg="#111622", fg="#F8FAFC", selectcolor="#1E293B").pack(side="left")
+            tk.Radiobutton(tgt_row, text="📱 Android Phone (ADB)", variable=tgt_var, value="android", bg="#111622", fg="#F8FAFC", selectcolor="#1E293B").pack(side="left", padx=12)
 
         vcur_var = tk.StringVar(value="1" if self.virtual_cursor_enabled else "0")
-        vcur_row = tk.Frame(win, bg="#111622")
-        vcur_row.pack(fill="x", padx=sp(18), pady=(sp(6), 0))
-        tk.Radiobutton(vcur_row, text="↖ Virtual AI Cursor ON", variable=vcur_var, value="1", bg="#111622", fg="#38BDF8", selectcolor="#1E293B").pack(side="left")
-        tk.Radiobutton(vcur_row, text="Virtual Cursor OFF", variable=vcur_var, value="0", bg="#111622", fg="#94A3B8", selectcolor="#1E293B").pack(side="left", padx=12)
+        if prefs:
+            prefs.label("Controls", "Virtual AI cursor")
+            prefs.segment(prefs.pages["Controls"], vcur_var, [("1", "On"), ("0", "Off")])
+        else:
+            vcur_row = tk.Frame(win, bg="#111622")
+            vcur_row.pack(fill="x", padx=sp(18), pady=(sp(6), 0))
+            tk.Radiobutton(vcur_row, text="↖ Virtual AI Cursor ON", variable=vcur_var, value="1", bg="#111622", fg="#38BDF8", selectcolor="#1E293B").pack(side="left")
+            tk.Radiobutton(vcur_row, text="Virtual Cursor OFF", variable=vcur_var, value="0", bg="#111622", fg="#94A3B8", selectcolor="#1E293B").pack(side="left", padx=12)
 
         cap_sec = cfg_data.get("capture") if isinstance(cfg_data.get("capture"), dict) else {}
         cap_edge_e = add_field(
@@ -742,20 +816,25 @@ class MiniSkydiveWindowsClient:
             str(cap_sec.get("jpeg_quality") if cap_sec.get("jpeg_quality") is not None else self.jpeg_quality),
         )
 
-        status_notice_lbl = tk.Label(
-            win,
-            text="" if backend_reachable else f"⚠ Local runtime is offline ({http_base}). Settings will be saved locally until backend starts.",
-            fg="#FCA5A5",
-            bg="#111622",
-            font=("Segoe UI", 8, "bold"),
-            anchor="w",
-            justify="left",
-            wraplength=sp(460),
-        )
-        status_notice_lbl.pack(fill="x", padx=sp(18), pady=(sp(8), 0))
+        if prefs:
+            status_notice_lbl = prefs.notice
+            if not backend_reachable:
+                status_notice_lbl.configure(text="The service is offline. Settings will be saved on this device.")
+        else:
+            status_notice_lbl = tk.Label(
+                win,
+                text="" if backend_reachable else f"⚠ Local runtime is offline ({http_base}). Settings will be saved locally until backend starts.",
+                fg="#FCA5A5",
+                bg="#111622",
+                font=("Segoe UI", 8, "bold"),
+                anchor="w",
+                justify="left",
+                wraplength=sp(460),
+            )
+            status_notice_lbl.pack(fill="x", padx=sp(18), pady=(sp(8), 0))
 
-        btn_row = tk.Frame(win, bg="#111622")
-        btn_row.pack(fill="x", padx=sp(18), pady=sp(14))
+            btn_row = tk.Frame(win, bg="#111622")
+            btn_row.pack(fill="x", padx=sp(18), pady=sp(14))
 
         def save_all() -> None:
             clean_url = _clean_ascii_field(url_e.get())
@@ -820,6 +899,10 @@ class MiniSkydiveWindowsClient:
             else:
                 status_notice_lbl.configure(text="⚠ UAC elevation was cancelled or unavailable.")
 
+        if prefs:
+            admin = None if is_windows_admin_or_high_integrity() else _restart_as_admin
+            prefs.finish(save_all, lambda: webbrowser.open(f"{http_base}/console"), admin)
+            return
         tk.Button(btn_row, text="Open Web Mirror", command=lambda: webbrowser.open(f"{http_base}/console"), bg="#1E293B", fg="#E2E8F0", relief="flat", padx=sp(10), pady=sp(5)).pack(side="left")
         if sys.platform == "win32" and not is_windows_admin_or_high_integrity():
             tk.Button(btn_row, text="🛡 Restart as Admin", command=_restart_as_admin, bg="#334155", fg="#FDE047", relief="flat", padx=sp(10), pady=sp(5)).pack(side="left", padx=(sp(8), 0))
@@ -841,6 +924,8 @@ class MiniSkydiveWindowsClient:
             win.lift()
 
     def clear_ink(self) -> None:
+        if self.reply:
+            self.reply.hide()
         self.canvas.delete("all")
         self._ink_items.clear()
         self._caption_ids.clear()
@@ -906,6 +991,9 @@ class MiniSkydiveWindowsClient:
         self._ink_items.append((ids, self._cursor_expiry))
 
     def _show_caption(self, text: str, ttl_ms: int = 6500) -> None:
+        if self.reply:
+            self.reply.show(text.strip(), ttl_ms)
+            return
         for cid in self._caption_ids:
             self.canvas.delete(cid)
         self._caption_ids.clear()
@@ -1049,6 +1137,8 @@ class MiniSkydiveWindowsClient:
         elif self._cursor_item_ids and now >= self._cursor_expiry:
             self._clear_virtual_cursor()
 
+        if self.reply and self._caption_expiry and now >= self._caption_expiry:
+            self.reply.hide()
         if self._caption_ids and now >= self._caption_expiry:
             for cid in self._caption_ids:
                 self.canvas.delete(cid)
@@ -1267,21 +1357,22 @@ class MiniSkydiveWindowsClient:
 
                         warned_unavailable = False
                         while not self.stop_flag.is_set():
-                            # Release OS microphone stream completely whenever Live is OFF / paused
-                            if not self.live_on:
+                            # Release OS microphone stream completely when muted or paused
+                            if not self.recording:
                                 assert self._live_state_event is not None
                                 self._live_state_event.clear()
-                                if not self.live_on and not self.stop_flag.is_set():
+                                if not self.recording and not self.stop_flag.is_set():
                                     try:
                                         await asyncio.wait_for(self._live_state_event.wait(), timeout=0.5)
                                     except TimeoutError:
                                         pass
                                 continue
 
+                            epoch = self._mic_epoch
                             audio_q: asyncio.Queue[bytes] = asyncio.Queue(maxsize=48)
 
                             def cb(indata: Any, _frames: int, _time_info: Any, _status: Any) -> None:
-                                if self.live_on and not self.stop_flag.is_set():
+                                if self.recording and epoch == self._mic_epoch and not self.stop_flag.is_set():
                                     data = bytes(indata)
                                     try:
                                         loop.call_soon_threadsafe(audio_q.put_nowait, data)
@@ -1291,19 +1382,19 @@ class MiniSkydiveWindowsClient:
                             opened_rate: int | None = None
                             last_exc: Exception | None = None
                             for rate_try in candidate_rates:
-                                if not self.live_on or self.stop_flag.is_set():
+                                if not self.recording or self.stop_flag.is_set():
                                     break
                                 try:
                                     blk = max(256, int(round(rate_try * 0.04)))
                                     with sd.RawInputStream(samplerate=rate_try, blocksize=blk, channels=1, dtype="int16", callback=cb):
                                         opened_rate = rate_try
                                         warned_unavailable = False
-                                        while self.live_on and not self.stop_flag.is_set():
+                                        while self.recording and epoch == self._mic_epoch and not self.stop_flag.is_set():
                                             try:
                                                 pcm = await asyncio.wait_for(audio_q.get(), timeout=0.12)
                                             except TimeoutError:
                                                 continue
-                                            if not self.live_on:
+                                            if not self.recording or epoch != self._mic_epoch:
                                                 break
                                             if opened_rate != 24000:
                                                 pcm = resample_pcm16(pcm, opened_rate, 24000)
@@ -1315,7 +1406,7 @@ class MiniSkydiveWindowsClient:
                                     raise
                                 except Exception as exc:
                                     last_exc = exc
-                            if opened_rate is None and self.live_on and not self.stop_flag.is_set():
+                            if opened_rate is None and self.recording and not self.stop_flag.is_set():
                                 if not warned_unavailable:
                                     warned_unavailable = True
                                     print(f"[WIN-AUDIO] Microphone stream unavailable: {last_exc}", flush=True)
@@ -1416,7 +1507,7 @@ class MiniSkydiveWindowsClient:
                                         res = await self.executor.execute(parsed, latest_sent_frame["frame"])
                                         ok, err = res.ok, res.error
                                         if not ok and err and "Windows UIPI" in str(err):
-                                            self.ui_queue.put(("say", "⚠ 目标窗口为管理员权限（Windows UIPI 拦截），请人工接管或在 ⚙ 设置中点击「Restart as Admin」。"))
+                                            self.ui_queue.put(("say", "Windows blocked input to an elevated window. Take over or choose Restart as Admin in Settings."))
                                     exec_ms = round((time.perf_counter() - t_exec0) * 1000.0, 1)
                                     results.append({"cmd_id": cid, "ok": ok, "error": err, "exec_ms": exec_ms, "at": time.time()})
                                 await ws.send(json.dumps({"type": "computer.command.results", "data": {"results": results}}))
@@ -1522,7 +1613,7 @@ def main() -> None:
                 stream.reconfigure(encoding="utf-8", errors="replace")
             except Exception:
                 pass
-    ap = argparse.ArgumentParser(description="MiniSkydive Native Windows Companion")
+    ap = argparse.ArgumentParser(description="niko Native Windows Companion")
     ap.add_argument("--url", default="ws://127.0.0.1:8790/v1/session")
     ap.add_argument("--max-edge", type=int, default=1280)
     ap.add_argument("--owns-backend", action="store_true", help="Shut down launcher-spawned local backend on Quit if no other sessions are active")

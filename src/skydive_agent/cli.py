@@ -82,7 +82,7 @@ def main(argv: list[str] | None = None) -> None:
         from pathlib import Path
 
         print(
-            f"[MiniSkydive] Booting local runtime (pid={os.getpid()}, python={sys.version.split()[0]}, platform={sys.platform})...",
+            f"[niko] Booting local runtime (pid={os.getpid()}, python={sys.version.split()[0]}, platform={sys.platform})...",
             flush=True,
         )
         import uvicorn
@@ -120,12 +120,12 @@ def main(argv: list[str] | None = None) -> None:
                 import onnxruntime as _ort  # noqa: F401
             except Exception as exc:
                 print(
-                    f"[MiniSkydive] Warning: onnxruntime unavailable ({exc}); falling back to built-in EnergyVAD.",
+                    f"[niko] Warning: onnxruntime unavailable ({exc}); falling back to built-in EnergyVAD.",
                     flush=True,
                 )
                 cfg.vad.backend = "energy"
         app = create_app(cfg)
-        print(f"[MiniSkydive] Starting HTTP/WS server on http://{cfg.server.host}:{cfg.server.port} ...", flush=True)
+        print(f"[niko] Starting HTTP/WS server on http://{cfg.server.host}:{cfg.server.port} ...", flush=True)
         uvicorn.run(app, host=cfg.server.host, port=cfg.server.port)
         return
 

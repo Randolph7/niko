@@ -395,7 +395,7 @@ func LaunchApp(rootDir string, phoneMode bool, port int) error {
 			if lf != nil {
 				_ = lf.Close()
 			}
-			return fmt.Errorf("failed to start MiniSkydive brain: %w", err)
+			return fmt.Errorf("failed to start niko brain: %w", err)
 		}
 		if lf != nil {
 			_ = lf.Close()
@@ -412,12 +412,12 @@ func LaunchApp(rootDir string, phoneMode bool, port int) error {
 			time.Sleep(80 * time.Millisecond)
 			tail := ReadLogTail(brainLogPath, 900)
 			if tail != "" {
-				return fmt.Errorf("MiniSkydive local runtime failed on 127.0.0.1:%d (%v).\n\nRecent brain.log:\n%s", activePort, readyErr, tail)
+				return fmt.Errorf("niko local runtime failed on 127.0.0.1:%d (%v).\n\nRecent brain.log:\n%s", activePort, readyErr, tail)
 			}
 			if bootTail := ReadLogTail(bootstrapLogPath, 600); bootTail != "" {
-				return fmt.Errorf("MiniSkydive local runtime failed on 127.0.0.1:%d (%v).\n\nRecent bootstrap.log:\n%s", activePort, readyErr, bootTail)
+				return fmt.Errorf("niko local runtime failed on 127.0.0.1:%d (%v).\n\nRecent bootstrap.log:\n%s", activePort, readyErr, bootTail)
 			}
-			return fmt.Errorf("MiniSkydive local runtime did not become ready on 127.0.0.1:%d (%v; check %s)", activePort, readyErr, brainLogPath)
+			return fmt.Errorf("niko local runtime did not become ready on 127.0.0.1:%d (%v; check %s)", activePort, readyErr, brainLogPath)
 		}
 		ownsBackend = true
 	}
